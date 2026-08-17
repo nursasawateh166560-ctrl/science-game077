@@ -1,0 +1,1170 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>AR Bio-Classifier: Voice Science Game</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Prompt:wght@300;400;600;800&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Prompt', sans-serif;
+            margin: 0;
+            overflow: hidden;
+            background-color: #0f172a;
+            color: white;
+            cursor: none; /* Custom cursor */
+            user-select: none;
+        }
+
+        /* Video Background */
+        #camera-feed {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            object-fit: cover;
+            transform: scaleX(-1); /* Mirror Correction */
+            z-index: 1;
+            opacity: 0.8; /* Slightly dim the camera for UI contrast */
+        }
+
+        /* Particle Canvas */
+        #particle-canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            z-index: 2;
+            pointer-events: none;
+        }
+
+        /* UI Layer */
+        #ui-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            z-index: 10;
+            display: flex;
+            flex-direction: column;
+            pointer-events: none; /* Let clicks pass through to specific elements */
+        }
+
+        .interactive {
+            pointer-events: auto;
+            cursor: none;
+        }
+
+        /* Glassmorphism Utilities */
+        .glass {
+            background: rgba(15, 23, 42, 0.4);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.3);
+        }
+
+        .glass-panel {
+            background: linear-gradient(135deg, rgba(255,255,255,0.1), rgba(255,255,255,0));
+            backdrop-filter: blur(10px);
+            -webkit-backdrop-filter: blur(10px);
+            border: 1px solid rgba(255, 255, 255, 0.18);
+            box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.37);
+        }
+
+        /* Custom Cursor */
+        #custom-cursor {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 20px;
+            height: 20px;
+            border: 2px solid #06b6d4;
+            border-radius: 50%;
+            transform: translate(-50%, -50%);
+            pointer-events: none;
+            z-index: 9999;
+            transition: width 0.2s, height 0.2s, background-color 0.2s;
+            mix-blend-mode: difference;
+        }
+        #custom-cursor.active {
+            width: 40px;
+            height: 40px;
+            background-color: rgba(6, 182, 212, 0.5);
+        }
+
+        /* Animations */
+        @keyframes pulse-ring {
+            0% { transform: scale(0.8); opacity: 0.5; }
+            100% { transform: scale(1.5); opacity: 0; }
+        }
+        .mic-active-ring::before {
+            content: '';
+            position: absolute;
+            left: 0; top: 0; right: 0; bottom: 0;
+            border-radius: 50%;
+            border: 2px solid #22c55e;
+            animation: pulse-ring 1.5s infinite cubic-bezier(0.215, 0.61, 0.355, 1);
+        }
+
+        @keyframes pop-in {
+            0% { transform: scale(0.5); opacity: 0; }
+            80% { transform: scale(1.1); opacity: 1; }
+            100% { transform: scale(1); opacity: 1; }
+        }
+        .animate-pop-in {
+            animation: pop-in 0.4s ease-out forwards;
+        }
+
+        @keyframes float {
+            0% { transform: translateY(0px); }
+            50% { transform: translateY(-10px); }
+            100% { transform: translateY(0px); }
+        }
+        .animate-float {
+            animation: float 3s ease-in-out infinite;
+        }
+
+        /* Feedback Screen Flashes */
+        #feedback-overlay {
+            position: absolute;
+            top: 0; left: 0; right: 0; bottom: 0;
+            z-index: 5;
+            pointer-events: none;
+            opacity: 0;
+            transition: opacity 0.3s;
+        }
+        .flash-correct { background: radial-gradient(circle, rgba(34,197,94,0.3) 0%, rgba(0,0,0,0) 70%); opacity: 1 !important; }
+        .flash-wrong { background: radial-gradient(circle, rgba(239,68,68,0.3) 0%, rgba(0,0,0,0) 70%); opacity: 1 !important; }
+
+        /* Timer Bar */
+        #timer-bar {
+            transition: width 0.1s linear, background-color 0.3s;
+        }
+
+        /* Custom Scrollbar for Summary */
+        .custom-scrollbar::-webkit-scrollbar {
+            width: 8px;
+        }
+        .custom-scrollbar::-webkit-scrollbar-track {
+            background: rgba(255, 255, 255, 0.05);
+            border-radius: 10px;
+        }
+        .custom-scrollbar::-webkit-scrollbar-thumb {
+            background: rgba(6, 182, 212, 0.5);
+            border-radius: 10px;
+        }
+        .custom-scrollbar::-webkit-scrollbar-thumb:hover {
+            background: rgba(6, 182, 212, 0.8);
+        }
+    </style>
+</head>
+<body>
+    <!-- Webcam Background -->
+    <video id="camera-feed" autoplay playsinline muted></video>
+
+    <!-- Interactive Particle Background -->
+    <canvas id="particle-canvas"></canvas>
+
+    <!-- Visual Feedback Overlay -->
+    <div id="feedback-overlay"></div>
+
+    <!-- Custom Cursor -->
+    <div id="custom-cursor"></div>
+
+    <!-- UI Layer -->
+    <div id="ui-layer" class="p-4 sm:p-6 flex flex-col justify-between h-full">
+        
+        <!-- Stage Transition Overlay -->
+        <div id="stage-transition" class="absolute inset-0 z-40 hidden flex items-center justify-center bg-black/80 backdrop-blur-md transition-opacity">
+            <h1 class="text-5xl md:text-7xl font-black text-transparent bg-clip-text bg-gradient-to-r from-red-500 to-yellow-500 animate-pulse text-center drop-shadow-[0_0_20px_rgba(239,68,68,0.8)] leading-tight">
+                🔥 ด่าน 2: สายฟ้าแลบ! 🔥<br>
+                <span class="text-2xl md:text-3xl text-white mt-4 block font-bold">ตอบให้ไวใน 4 วินาที! (คะแนน x2)</span>
+            </h1>
+        </div>
+
+        <!-- Header: Stats -->
+        <header class="flex justify-between items-start interactive w-full max-w-4xl mx-auto">
+            <div class="glass rounded-2xl p-3 sm:p-4 flex gap-4 sm:gap-6 items-center">
+                <div class="text-center">
+                    <p class="text-xs text-gray-400 font-bold uppercase tracking-wider">Score</p>
+                    <p id="score-display" class="text-2xl sm:text-3xl font-bold text-cyan-400">0</p>
+                </div>
+                <div class="w-px h-10 bg-white/20"></div>
+                <div class="text-center">
+                    <p class="text-xs text-gray-400 font-bold uppercase tracking-wider">Combo</p>
+                    <p id="combo-display" class="text-2xl sm:text-3xl font-bold text-yellow-400">x0</p>
+                </div>
+            </div>
+            
+            <div class="glass rounded-xl p-2 px-3 text-right">
+                <p class="text-xs text-gray-400 font-bold">FPS</p>
+                <p id="fps-display" class="text-sm font-mono text-green-400">60</p>
+            </div>
+        </header>
+
+        <!-- Main Game Area -->
+        <main class="flex-1 flex flex-col items-center justify-center relative w-full max-w-4xl mx-auto">
+            
+            <!-- Timer Bar -->
+            <div id="timer-container" class="w-full max-w-md h-2 bg-white/10 rounded-full overflow-hidden mb-6 hidden">
+                <div id="timer-bar" class="h-full bg-cyan-400 w-full shadow-[0_0_10px_#22d3ee]"></div>
+            </div>
+
+            <!-- Question Card -->
+            <div id="question-card" class="glass-panel rounded-3xl p-6 sm:p-10 flex flex-col items-center justify-center w-full max-w-md hidden relative overflow-hidden">
+                <!-- Hint Badge -->
+                <div class="absolute top-4 right-4 interactive group">
+                    <div class="bg-indigo-500/80 rounded-full w-8 h-8 flex items-center justify-center cursor-pointer shadow-lg hover:bg-indigo-400 transition-colors">
+                        <span class="text-white font-bold">?</span>
+                    </div>
+                    <div id="hint-text" class="absolute right-10 top-0 w-48 bg-indigo-900/90 text-white text-xs p-3 rounded-xl border border-indigo-500 opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none z-20 shadow-xl backdrop-blur-md">
+                        คำใบ้จะแสดงที่นี่
+                    </div>
+                </div>
+
+                <p id="question-level" class="text-xs font-bold uppercase tracking-widest text-gray-300 mb-2">Level: Easy</p>
+                <div id="question-image" class="text-7xl sm:text-8xl mb-4 animate-float filter drop-shadow-[0_0_15px_rgba(255,255,255,0.3)]">❓</div>
+                <h2 id="question-name" class="text-3xl sm:text-4xl font-extrabold text-white mb-2 text-center drop-shadow-md">กำลังโหลด...</h2>
+                <p class="text-sm text-cyan-200 mt-4 text-center">สิ่งมีชีวิตนี้จัดอยู่ในกลุ่มใด?</p>
+            </div>
+
+            <!-- Feedback Message -->
+            <div id="feedback-msg" class="absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 text-5xl font-black opacity-0 z-50 pointer-events-none drop-shadow-[0_4px_10px_rgba(0,0,0,0.8)]">
+                ถูกต้อง!
+            </div>
+        </main>
+
+        <!-- Footer: Controls & Voice Status -->
+        <footer class="w-full max-w-4xl mx-auto flex flex-col items-center gap-4 interactive pb-4">
+            
+            <!-- Mic Status -->
+            <div class="flex items-center gap-3 bg-black/40 px-4 py-2 rounded-full backdrop-blur-sm border border-white/10">
+                <div id="mic-indicator" class="w-4 h-4 rounded-full bg-red-500 relative"></div>
+                <span id="mic-status-text" class="text-sm text-gray-300 font-medium">รอการเปิดไมค์... พูดว่า "พืช", "สัตว์", หรือ "ไม่ใช่พืชและสัตว์"</span>
+            </div>
+
+            <!-- ข้อความแสดงสิ่งที่ระบบได้ยิน -->
+            <div id="heard-text" class="text-base sm:text-lg text-yellow-300 font-bold h-6 text-center drop-shadow-md transition-all duration-300"></div>
+
+            <!-- Fallback Buttons -->
+            <div id="fallback-controls" class="flex gap-2 sm:gap-4 w-full justify-center hidden">
+                <button onclick="handleAnswer('plant')" class="flex-1 max-w-[120px] py-3 bg-green-500/80 hover:bg-green-400 text-white rounded-2xl font-bold shadow-[0_0_15px_rgba(34,197,94,0.4)] backdrop-blur-md border border-green-300/50 transition-all active:scale-95 text-sm sm:text-base">
+                    🌿 พืช
+                </button>
+                <button onclick="handleAnswer('animal')" class="flex-1 max-w-[120px] py-3 bg-rose-500/80 hover:bg-rose-400 text-white rounded-2xl font-bold shadow-[0_0_15px_rgba(244,63,94,0.4)] backdrop-blur-md border border-rose-300/50 transition-all active:scale-95 text-sm sm:text-base">
+                    🐾 สัตว์
+                </button>
+                <button onclick="handleAnswer('other')" class="flex-1 max-w-[120px] py-3 bg-purple-500/80 hover:bg-purple-400 text-white rounded-2xl font-bold shadow-[0_0_15px_rgba(168,85,247,0.4)] backdrop-blur-md border border-purple-300/50 transition-all active:scale-95 text-sm sm:text-base leading-tight">
+                    🍄 ไม่ใช่<br><span class="text-xs">พืช/สัตว์</span>
+                </button>
+            </div>
+        </footer>
+    </div>
+
+    <!-- Start Screen Modal -->
+    <div id="start-screen" class="absolute inset-0 z-50 flex items-center justify-center bg-slate-900/90 backdrop-blur-xl interactive">
+        <div class="glass-panel p-8 rounded-3xl max-w-lg text-center flex flex-col items-center border border-cyan-500/30">
+            <div class="w-20 h-20 bg-gradient-to-br from-cyan-400 to-blue-600 rounded-full flex items-center justify-center mb-6 shadow-[0_0_30px_rgba(6,182,212,0.6)]">
+                <span class="text-4xl">🧬</span>
+            </div>
+            <h1 class="text-3xl sm:text-4xl font-extrabold text-transparent bg-clip-text bg-gradient-to-r from-cyan-300 to-blue-300 mb-2">AR Bio-Classifier</h1>
+            <p class="text-gray-300 mb-6 text-sm sm:text-base">
+                เรียนรู้วิทยาศาสตร์: จำแนกสิ่งมีชีวิต<br>
+                ระบบจะใช้ <strong class="text-cyan-400">เสียง</strong> และ <strong class="text-cyan-400">กล้อง</strong> ของคุณ<br>
+                พูดคำว่า "พืช", "สัตว์", หรือ "เห็ดรา/อื่นๆ" เพื่อตอบคำถาม
+            </p>
+            <div class="flex flex-col gap-3 w-full">
+                <button id="btn-start" class="w-full py-4 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white rounded-2xl font-bold text-lg shadow-[0_0_20px_rgba(6,182,212,0.4)] transition-all active:scale-95">
+                    เริ่มเล่นเกม (เปิดกล้อง & ไมค์)
+                </button>
+                <div id="ai-loading" class="hidden text-cyan-300 text-sm mt-2 text-center animate-pulse">🤖 AI กำลังสร้างโจทย์ชุดใหม่ให้คุณ... (รอสักครู่)</div>
+            </div>
+        </div>
+    </div>
+
+    <!-- End Screen Modal -->
+    <div id="end-screen" class="absolute inset-0 z-50 hidden flex items-center justify-center bg-slate-900/95 backdrop-blur-2xl interactive p-4">
+        <div class="glass-panel p-6 sm:p-8 rounded-3xl max-w-2xl w-full text-center flex flex-col items-center relative overflow-y-auto max-h-[95vh] custom-scrollbar">
+            <!-- Decorative Confetti bg -->
+            <div class="absolute inset-0 opacity-20 pointer-events-none" style="background-image: radial-gradient(#22d3ee 2px, transparent 2px); background-size: 20px 20px;"></div>
+            
+            <h1 class="text-4xl font-extrabold text-yellow-400 mb-2 drop-shadow-[0_0_10px_rgba(250,204,21,0.6)] mt-2">🎉 Congratulations</h1>
+            <h2 class="text-2xl font-bold text-white mb-6">🏆 All Clear!</h2>
+            
+            <!-- Stats -->
+            <div class="w-full bg-black/30 rounded-2xl p-4 mb-6 border border-white/10 flex flex-col sm:flex-row justify-around gap-4">
+                <div class="flex flex-col items-center">
+                    <span class="text-gray-400 text-sm">คะแนนรวม</span>
+                    <span id="final-score" class="text-3xl font-bold text-cyan-400">0</span>
+                </div>
+                <div class="flex flex-col items-center">
+                    <span class="text-gray-400 text-sm">คอมโบสูงสุด</span>
+                    <span id="final-combo" class="text-3xl font-bold text-yellow-400">x0</span>
+                </div>
+                <div class="flex flex-col items-center">
+                    <span class="text-gray-400 text-sm">ระดับความสำเร็จ</span>
+                    <span id="final-grade" class="text-3xl drop-shadow-md">⭐⭐⭐</span>
+                </div>
+            </div>
+
+            <div class="w-full bg-slate-800/60 rounded-2xl p-5 mb-6 border border-cyan-500/30 text-left relative z-10 backdrop-blur-sm">
+                <h3 class="text-xl font-bold text-cyan-300 mb-4 border-b border-cyan-500/30 pb-2 flex items-center gap-2">
+                    <span>📚</span> สรุปความรู้: การจำแนกสิ่งมีชีวิต
+                </h3>
+                <div class="space-y-4 text-sm sm:text-base">
+                    <div class="bg-green-900/40 p-4 rounded-xl border border-green-500/30">
+                        <strong class="text-green-400 block mb-1 text-lg">🌿 กลุ่มพืช (Plants)</strong>
+                        <p class="text-gray-300 leading-relaxed">สร้างอาหารเองได้ (สังเคราะห์แสงด้วยคลอโรฟิลล์) เคลื่อนที่ด้วยตัวเองไม่ได้ เช่น ต้นมะม่วง เฟิร์น ดอกทานตะวัน</p>
+                    </div>
+                    <div class="bg-rose-900/40 p-4 rounded-xl border border-rose-500/30">
+                        <strong class="text-rose-400 block mb-1 text-lg">🐾 กลุ่มสัตว์ (Animals)</strong>
+                        <p class="text-gray-300 leading-relaxed">สร้างอาหารเองไม่ได้ ต้องกินสิ่งมีชีวิตอื่นเป็นอาหาร เคลื่อนที่ได้เพื่อหาอาหารและหลบภัย เช่น สุนัข แมว ปลาฉลาม</p>
+                    </div>
+                    <div class="bg-purple-900/40 p-4 rounded-xl border border-purple-500/30">
+                        <strong class="text-purple-400 block mb-1 text-lg">🍄 ไม่ใช่พืชและสัตว์ (Others)</strong>
+                        <p class="text-gray-300 leading-relaxed">สร้างอาหารเองไม่ได้ มักทำหน้าที่เป็นผู้ย่อยสลายซากสิ่งมีชีวิต หรือมีโครงสร้างเซลล์ที่แตกต่างออกไป เช่น เห็ด รา แบคทีเรีย</p>
+                    </div>
+                </div>
+
+                <!-- AI Tutor Section -->
+                <div class="mt-6 border-t border-cyan-500/30 pt-4">
+                    <h4 class="text-lg font-bold text-cyan-300 mb-2 flex items-center gap-2">
+                        <span>🤖</span> ถาม AI Tutor
+                    </h4>
+                    <p class="text-xs text-gray-400 mb-2">สงสัยเรื่องสิ่งมีชีวิตในเกม? พิมพ์ถาม Gemini AI ได้เลย!</p>
+                    <div class="flex gap-2">
+                        <input type="text" id="ai-question-input" class="flex-1 bg-black/50 border border-cyan-500/50 rounded-xl px-3 py-2 text-white text-sm focus:outline-none focus:border-cyan-400" placeholder="เช่น ทำไมปะการังถึงเป็นสัตว์?">
+                        <button onclick="askAI()" id="btn-ask-ai" class="bg-cyan-600 hover:bg-cyan-500 text-white px-4 py-2 rounded-xl text-sm font-bold transition-colors whitespace-nowrap">ถาม AI</button>
+                    </div>
+                    <div id="ai-response-box" class="mt-3 p-3 bg-cyan-900/20 rounded-xl border border-cyan-500/20 text-sm text-gray-200 hidden leading-relaxed">
+                        <!-- AI Answer appears here -->
+                    </div>
+                </div>
+            </div>
+
+            <button id="btn-restart" class="w-full py-4 bg-gradient-to-r from-green-500 to-emerald-600 hover:from-green-400 hover:to-emerald-500 text-white rounded-2xl font-bold text-lg shadow-[0_0_20px_rgba(34,197,94,0.4)] transition-all active:scale-95 relative z-10">
+                เล่นอีกครั้ง
+            </button>
+        </div>
+    </div>
+
+    <script>
+        // --- 1. Game Data (Array of Objects, >= 15 items, 3 difficulties) ---
+        let gameData = [
+            // สัตว์ (Animals)
+            { id: 1, name: "ปลาทอง", image: "https://lh3.googleusercontent.com/d/1YX1ydInMG4s5dVlqeqZ44lO8MRSN5AZC", category: "animal", difficulty: "easy", hint: "อาศัยอยู่ในน้ำ หายใจด้วยเหงือก" },
+            { id: 2, name: "กบ", image: "https://lh3.googleusercontent.com/d/19plLagpNH8p2-1HF9b7V0_qhgwfBm3QK", category: "animal", difficulty: "easy", hint: "สัตว์ครึ่งบกครึ่งน้ำ ร้องอ๊บๆ" },
+            { id: 3, name: "งู", image: "https://lh3.googleusercontent.com/d/1MQ4Go_7gwSaIE5mrBuiLlAkPNaOX_6Rs", category: "animal", difficulty: "medium", hint: "ไม่มีขา เลื้อยคลาน" },
+            { id: 4, name: "นกแก้ว", image: "https://lh3.googleusercontent.com/d/1kmKvN-fQU2vG1HDwM0G4kPvECySuN1Og", category: "animal", difficulty: "medium", hint: "มีปีก บินได้ เลียนเสียงคนได้" },
+            { id: 5, name: "แมว", image: "https://lh3.googleusercontent.com/d/1MBuqP4dyZvBDtz-TkrqftssQ46AJ4YYV", category: "animal", difficulty: "easy", hint: "สัตว์เลี้ยงลูกด้วยนม ร้องเหมียวๆ" },
+            { id: 6, name: "ฉลาม", image: "https://lh3.googleusercontent.com/d/1OC629eFYB_INVDSPaYuSn_exRBzR84qm", category: "animal", difficulty: "medium", hint: "ปลากินเนื้อขนาดใหญ่ในทะเล" },
+            { id: 7, name: "คางคก", image: "https://lh3.googleusercontent.com/d/1k5zAubKo2eL5_yhTMgbsQojrnRqgnVkC", category: "animal", difficulty: "medium", hint: "ผิวหนังขรุขระ สัตว์ครึ่งบกครึ่งน้ำ" },
+            { id: 8, name: "เต่า", image: "https://lh3.googleusercontent.com/d/1Hc0XxuZXzGoHk_uxYI6XhvQekODsR9jC", category: "animal", difficulty: "easy", hint: "มีกระดองแข็งหุ้มตัว เดินช้า" },
+            { id: 9, name: "ไก่", image: "https://lh3.googleusercontent.com/d/1qPr-b3gFkh9WYKrkitNJpfu5H_5ViVHy", category: "animal", difficulty: "easy", hint: "สัตว์ปีก ออกไข่ให้เรากิน" },
+            { id: 10, name: "สุนัข", image: "https://lh3.googleusercontent.com/d/14FSlrijHaaFSToIZ3_0HefxMz2DSoU87", category: "animal", difficulty: "easy", hint: "สัตว์เลี้ยงลูกด้วยนม ซื่อสัตย์ เห่าโฮ่งๆ" },
+            
+            // พืช (Plants)
+            { id: 11, name: "ต้นทานตะวัน", image: "https://lh3.googleusercontent.com/d/1S3ZnsBrJetww7YSK9_E-n8qAiPa2oILY", category: "plant", difficulty: "easy", hint: "ดอกสีเหลือง หันหน้าหาดวงอาทิตย์" },
+            { id: 12, name: "ต้นกระบองเพชร", image: "https://lh3.googleusercontent.com/d/1a4r0TpkoqzlVsnpmCh77K7UTyk_H0gAR", category: "plant", difficulty: "medium", hint: "เปลี่ยนใบเป็นหนาม ทนแล้งได้ดี" },
+            { id: 13, name: "ต้นเฟิน", image: "https://lh3.googleusercontent.com/d/1lIAJdJcVz03SjsToM6qNAn8ZeHi2stM2", category: "plant", difficulty: "medium", hint: "ไม่มีดอก ขยายพันธุ์ด้วยสปอร์" },
+            { id: 14, name: "ดอกกุหลาบ", image: "https://lh3.googleusercontent.com/d/15i3Ltim7ZmB9pcAZXuZ5PTYLJLrK9NmY", category: "plant", difficulty: "easy", hint: "ดอกไม้มีกลิ่นหอม ก้านมีหนาม" },
+            { id: 15, name: "ต้นมะพร้าว", image: "https://lh3.googleusercontent.com/d/1W94o5eL6DgV58Wk7DY3umdaeuvf0jBwF", category: "plant", difficulty: "easy", hint: "ต้นไม้สูงตามชายหาด ผลมีน้ำหวาน" },
+            
+            // อื่นๆ (Others - Fungi/Bacteria)
+            { id: 16, name: "ราขนมปัง", image: "https://lh3.googleusercontent.com/d/1zgW-WlqNyIelT2fE78UqRKACxzKh00e8", category: "other", difficulty: "hard", hint: "ขึ้นบนอาหารที่ปล่อยทิ้งไว้ ย่อยสลายซาก" },
+            { id: 17, name: "แบคทีเรีย", image: "https://lh3.googleusercontent.com/d/1a_NPfFxnL0WqZE0k0478FvT8m1lWPRiZ", category: "other", difficulty: "hard", hint: "สิ่งมีชีวิตเซลล์เดียวขนาดเล็กมาก มองด้วยตาเปล่าไม่เห็น" },
+            { id: 18, name: "เห็ด", image: "https://lh3.googleusercontent.com/d/10NH9CpTVTA2Ptm8-37cixOV83nkGHASa", category: "other", difficulty: "easy", hint: "ไม่ใช่พืช ไม่มีคลอโรฟิลล์ มักขึ้นตอนหน้าฝน" },
+            { id: 19, name: "ยีสต์", image: "https://lh3.googleusercontent.com/d/153GD-zcimbSydv9SIjJA9HprkIdwnXgZ", category: "other", difficulty: "hard", hint: "จุลินทรีย์เซลล์เดียว ใช้ทำขนมปังให้ฟู" }
+        ];
+
+        // Preload Images Cache to eliminate loading delay
+        const preloadedImages = {};
+        function preloadAllImages() {
+            gameData.forEach(item => {
+                if (item.image && item.image.startsWith('http')) {
+                    const img = new Image();
+                    img.src = item.image;
+                    preloadedImages[item.image] = img;
+                }
+            });
+        }
+        preloadAllImages();
+
+        // --- 2. State Variables ---
+        let currentQuestions = [];
+        let currentQuestionIndex = 0;
+        let score = 0;
+        let combo = 0;
+        let maxCombo = 0;
+        let isPlaying = false;
+        let isFeverMode = false;
+        
+        let timeLeft = 0;
+        const NORMAL_TIME = 10000; // 10 seconds
+        const FEVER_TIME = 4000;   // 4 seconds
+        let lastFrameTime = 0;
+        let timerActive = false;
+
+        // --- 3. DOM Elements ---
+        const els = {
+            startScreen: document.getElementById('start-screen'),
+            endScreen: document.getElementById('end-screen'),
+            btnStart: document.getElementById('btn-start'),
+            btnRestart: document.getElementById('btn-restart'),
+            
+            cameraFeed: document.getElementById('camera-feed'),
+            
+            scoreDisplay: document.getElementById('score-display'),
+            comboDisplay: document.getElementById('combo-display'),
+            fpsDisplay: document.getElementById('fps-display'),
+            
+            questionCard: document.getElementById('question-card'),
+            questionName: document.getElementById('question-name'),
+            questionImage: document.getElementById('question-image'),
+            questionLevel: document.getElementById('question-level'),
+            hintText: document.getElementById('hint-text'),
+            
+            timerContainer: document.getElementById('timer-container'),
+            timerBar: document.getElementById('timer-bar'),
+            
+            micIndicator: document.getElementById('mic-indicator'),
+            micStatusText: document.getElementById('mic-status-text'),
+            fallbackControls: document.getElementById('fallback-controls'),
+            
+            stageTransition: document.getElementById('stage-transition'),
+            feedbackOverlay: document.getElementById('feedback-overlay'),
+            feedbackMsg: document.getElementById('feedback-msg'),
+            
+            customCursor: document.getElementById('custom-cursor'),
+            particleCanvas: document.getElementById('particle-canvas')
+        };
+
+        const AudioSys = {
+            ctx: null,
+            isBgmPlaying: false,
+            bgmTimeout: null,
+            init() {
+                if (!this.ctx) {
+                    this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+                }
+                if(this.ctx.state === 'suspended') this.ctx.resume();
+            },
+            playTone(freq, type, duration, vol = 0.1) {
+                if (!this.ctx) return;
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                osc.type = type;
+                osc.frequency.setValueAtTime(freq, this.ctx.currentTime);
+                
+                osc.connect(gain);
+                gain.connect(this.ctx.destination);
+                
+                osc.start();
+                // Envelope for smooth sound
+                gain.gain.setValueAtTime(0, this.ctx.currentTime);
+                gain.gain.linearRampToValueAtTime(vol, this.ctx.currentTime + 0.05);
+                gain.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + duration);
+                osc.stop(this.ctx.currentTime + duration);
+            },
+            startBGM() {
+                if (this.isBgmPlaying) return;
+                this.init();
+                this.isBgmPlaying = true;
+                
+                // C, Am, F, G chord progression (Sci-fi ambient vibe)
+                const chords = [
+                    [261.63, 329.63, 392.00], // C
+                    [220.00, 261.63, 329.63], // Am
+                    [174.61, 220.00, 261.63], // F
+                    [196.00, 246.94, 293.66]  // G
+                ];
+                let chordIndex = 0;
+                
+                const playSequence = () => {
+                    if (!this.isBgmPlaying) return;
+                    const chord = chords[chordIndex];
+                    chord.forEach(freq => {
+                        this.playTone(freq, 'sine', 2.5, 0.015); // Very soft background pad
+                    });
+                    chordIndex = (chordIndex + 1) % chords.length;
+                    this.bgmTimeout = setTimeout(playSequence, 2000); // Trigger next chord
+                };
+                playSequence();
+            },
+            startFeverBGM() {
+                if (this.isBgmPlaying) this.stopBGM();
+                this.init();
+                this.isBgmPlaying = true;
+                let tick = 0;
+                const playSequence = () => {
+                    if (!this.isBgmPlaying) return;
+                    const freq = (tick % 4 === 0) ? 150 : 200;
+                    this.playTone(freq, 'sawtooth', 0.1, 0.03); // Fast aggressive beat
+                    tick++;
+                    this.bgmTimeout = setTimeout(playSequence, 150); // Very fast
+                };
+                playSequence();
+            },
+            stopBGM() {
+                this.isBgmPlaying = false;
+                if (this.bgmTimeout) clearTimeout(this.bgmTimeout);
+            },
+            playTransition() {
+                this.init();
+                this.playTone(600, 'square', 0.1, 0.1);
+                setTimeout(() => this.playTone(900, 'square', 0.2, 0.1), 100);
+                setTimeout(() => this.playTone(1200, 'square', 0.4, 0.1), 300);
+            },
+            playVictory() {
+                this.init();
+                this.stopBGM();
+                const notes = [392.00, 523.25, 659.25, 783.99, 1046.50]; // Upward happy arpeggio
+                notes.forEach((freq, i) => {
+                    setTimeout(() => this.playTone(freq, 'triangle', 0.5, 0.1), i * 150);
+                });
+            },
+            playCorrect() {
+                this.init();
+                this.playTone(600, 'sine', 0.1, 0.2);
+                setTimeout(() => this.playTone(800, 'sine', 0.2, 0.2), 100);
+            },
+            playWrong() {
+                this.init();
+                this.playTone(300, 'sawtooth', 0.3, 0.2);
+                setTimeout(() => this.playTone(250, 'sawtooth', 0.3, 0.2), 150);
+            },
+            playSpawn() {
+                this.init();
+                this.playTone(400, 'sine', 0.1, 0.1);
+            },
+            playTimeout() {
+                this.init();
+                this.playTone(200, 'square', 0.5, 0.2);
+            },
+            playClick() {
+                this.init();
+                this.playTone(1000, 'triangle', 0.1, 0.1);
+            }
+        };
+
+        async function setupCamera() {
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({ 
+                    video: { facingMode: "user" }, // Front camera
+                    audio: false 
+                });
+                els.cameraFeed.srcObject = stream;
+                return new Promise((resolve) => {
+                    els.cameraFeed.onloadedmetadata = () => resolve();
+                });
+            } catch (err) {
+                console.error("Camera access denied or not available.", err);
+                // Game can still proceed without camera (black background)
+            }
+        }
+
+        let recognition;
+        function setupSpeechRecognition() {
+            window.SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+            if (!window.SpeechRecognition) {
+                els.micStatusText.textContent = "เบราว์เซอร์ไม่รองรับระบบเสียง ใช้ปุ่มแทน";
+                els.micIndicator.className = "w-4 h-4 rounded-full bg-gray-500";
+                els.fallbackControls.classList.remove('hidden');
+                return false;
+            }
+
+            recognition = new SpeechRecognition();
+            recognition.lang = 'th-TH';
+            recognition.continuous = true; 
+            recognition.interimResults = true; 
+
+            const heardTextEl = document.getElementById('heard-text');
+
+            recognition.onstart = () => {
+                els.micIndicator.className = "w-4 h-4 rounded-full bg-green-500 mic-active-ring";
+                els.micStatusText.textContent = "กำลังฟัง... พูดชัดๆ: 'พืช', 'สัตว์', หรือ 'ไม่ใช่พืชและสัตว์'";
+                els.fallbackControls.classList.remove('hidden');
+            };
+
+            recognition.onresult = (event) => {
+                if (!isPlaying || !timerActive) return;
+                
+                let transcript = '';
+                for (let i = event.resultIndex; i < event.results.length; ++i) {
+                    transcript += event.results[i][0].transcript;
+                }
+                
+                transcript = transcript.trim().toLowerCase();
+                
+                if (heardTextEl) {
+                    heardTextEl.textContent = `🗣️ ได้ยินว่า: "${transcript}"`;
+                }
+                
+                // Enhanced Keyword matching logic (Strict and exact prioritization)
+                let detectedCategory = null;
+                
+                // Check negative/other conditions first ("ไม่ใช่", "เห็ด", "รา", "แบคทีเรีย")
+                if (transcript.includes('ไม่ใช่') || transcript.includes('ไม่ไช่') || transcript.includes('เห็ด') || transcript.includes('รา') || transcript.includes('แบคทีเรีย') || transcript.includes('ยีสต์') || transcript.includes('จุลินทรีย์') || transcript.includes('อื่น')) {
+                    detectedCategory = 'other';
+                } 
+                else if (transcript.includes('พืช') || transcript.includes('ต้น') || transcript.includes('ดอก')) {
+                    detectedCategory = 'plant';
+                } 
+                else if (transcript.includes('สัตว์') || transcript.includes('สัต') || transcript.includes('ปลา') || transcript.includes('นก') || transcript.includes('แมว') || transcript.includes('หมา') || transcript.includes('สุนัข')) {
+                    detectedCategory = 'animal';
+                }
+
+                if (detectedCategory) {
+                    if (heardTextEl) heardTextEl.textContent = `✅ ส่งคำตอบ: ${detectedCategory === 'plant' ? 'พืช' : detectedCategory === 'animal' ? 'สัตว์' : 'ไม่ใช่พืช/สัตว์'}`;
+                    handleAnswer(detectedCategory);
+                    recognition.stop();
+                }
+            };
+
+            recognition.onerror = (event) => {
+                console.error("Speech Recognition Error:", event.error);
+                if(event.error === 'not-allowed') {
+                    els.micIndicator.className = "w-4 h-4 rounded-full bg-red-500";
+                    els.micStatusText.textContent = "ไมโครโฟนถูกบล็อก กรุณาใช้ปุ่มแทน";
+                }
+            };
+
+            recognition.onend = () => {
+                // Auto restart if still playing
+                if (isPlaying) {
+                    setTimeout(() => {
+                        try { recognition.start(); } catch(e) {}
+                    }, 250);
+                } else {
+                    els.micIndicator.className = "w-4 h-4 rounded-full bg-red-500";
+                    els.micStatusText.textContent = "ปิดไมค์";
+                    els.micIndicator.classList.remove('mic-active-ring');
+                    if (heardTextEl) heardTextEl.textContent = '';
+                }
+            };
+
+            return true;
+        }
+
+        function shuffleArray(array) {
+            let curId = array.length;
+            while (0 !== curId) {
+                let randId = Math.floor(Math.random() * curId);
+                curId -= 1;
+                let tmp = array[curId];
+                array[curId] = array[randId];
+                array[randId] = tmp;
+            }
+            return array;
+        }
+
+        async function startGame() {
+            AudioSys.playClick();
+            
+            // Show loading state and fetch AI questions
+            els.btnStart.disabled = true;
+            els.btnRestart.disabled = true;
+            els.btnStart.classList.add('opacity-50');
+            els.btnRestart.classList.add('opacity-50');
+            
+            const aiLoading = document.getElementById('ai-loading');
+            if (aiLoading) aiLoading.classList.remove('hidden');
+            
+            const originalRestartText = els.btnRestart.textContent;
+            els.btnRestart.textContent = "🤖 AI กำลังสร้างโจทย์...";
+
+            await generateAIQuestions(); // Wait for Gemini to generate new questions
+            preloadAllImages(); // Preload any new images just in case
+            
+            if (aiLoading) aiLoading.classList.add('hidden');
+            els.btnStart.disabled = false;
+            els.btnRestart.disabled = false;
+            els.btnStart.classList.remove('opacity-50');
+            els.btnRestart.classList.remove('opacity-50');
+            els.btnRestart.textContent = originalRestartText;
+
+            AudioSys.startBGM(); // Start background music
+            els.startScreen.classList.add('hidden');
+            els.endScreen.classList.add('hidden');
+            
+            await setupCamera();
+            setupSpeechRecognition();
+            if (recognition) {
+                try { recognition.start(); } catch(e){}
+            }
+
+            // Reset Stats
+            score = 0;
+            combo = 0;
+            maxCombo = 0;
+            currentQuestionIndex = 0;
+            isFeverMode = false;
+            
+            // Reset UI
+            document.body.style.backgroundColor = '#0f172a';
+            els.questionCard.classList.remove('border-4', 'border-red-500', 'shadow-[0_0_30px_rgba(239,68,68,0.6)]');
+            updateScoreUI();
+            
+            // Prepare Data
+            currentQuestions = shuffleArray([...gameData]); // Use all 15, shuffled
+            
+            isPlaying = true;
+            els.questionCard.classList.remove('hidden');
+            els.timerContainer.classList.remove('hidden');
+            
+            lastFrameTime = performance.now();
+            requestAnimationFrame(drawLoop);
+            
+            nextQuestion();
+        }
+
+        function nextQuestion() {
+            // Check for Stage 2 Transition (Fever Mode) at question 11
+            if (currentQuestionIndex === 10 && !isFeverMode) {
+                triggerFeverModeTransition();
+                return;
+            }
+
+            if (currentQuestionIndex >= currentQuestions.length) {
+                endGame();
+                return;
+            }
+
+            const q = currentQuestions[currentQuestionIndex];
+            
+            // Update UI
+            els.questionCard.classList.remove('animate-pop-in');
+            void els.questionCard.offsetWidth; // trigger reflow
+            els.questionCard.classList.add('animate-pop-in');
+            
+            els.questionName.textContent = q.name;
+            
+            if (q.image.startsWith('http')) {
+                // Render as preloaded image tag for instant display
+                els.questionImage.innerHTML = `<img src="${q.image}" alt="${q.name}" class="w-48 h-48 object-contain bg-white/5 p-2 rounded-2xl shadow-[0_0_20px_rgba(255,255,255,0.1)] border border-white/20 mx-auto" onerror="this.src='https://placehold.co/200x200/1e293b/ffffff?text=${encodeURIComponent(q.name)}'">`;
+                els.questionImage.className = "mb-4 animate-float"; 
+            } else {
+                els.questionImage.textContent = q.image;
+                els.questionImage.className = "text-7xl sm:text-8xl mb-4 animate-float filter drop-shadow-[0_0_15px_rgba(255,255,255,0.3)]";
+            }
+
+            els.hintText.textContent = q.hint;
+            
+            // Set level colors
+            let levelColor = "text-green-400";
+            if(q.difficulty === 'medium') levelColor = "text-yellow-400";
+            if(q.difficulty === 'hard') levelColor = "text-red-400";
+            els.questionLevel.className = `text-xs font-bold uppercase tracking-widest mb-2 ${levelColor}`;
+            els.questionLevel.textContent = `Level: ${q.difficulty}`;
+
+            AudioSys.playSpawn();
+
+            // Reset Timer
+            timeLeft = isFeverMode ? FEVER_TIME : NORMAL_TIME;
+            timerActive = true;
+        }
+
+        function triggerFeverModeTransition() {
+            timerActive = false;
+            els.questionCard.classList.add('hidden');
+            els.stageTransition.classList.remove('hidden');
+            
+            AudioSys.playTransition();
+            setTimeout(() => AudioSys.startFeverBGM(), 1000);
+            
+            // Particle burst effect in red
+            for(let i=0; i<4; i++) {
+                setTimeout(() => createBurst(window.innerWidth/2, window.innerHeight/2, 'wrong'), i*300);
+            }
+
+            setTimeout(() => {
+                isFeverMode = true;
+                els.stageTransition.classList.add('hidden');
+                els.questionCard.classList.remove('hidden');
+                
+                // Visual changes for Stage 2
+                els.questionCard.classList.add('border-4', 'border-red-500', 'shadow-[0_0_30px_rgba(239,68,68,0.6)]');
+                document.body.style.backgroundColor = '#2a0a0a'; // Dark red background
+                
+                nextQuestion();
+            }, 3500);
+        }
+
+        function handleAnswer(selectedCategory) {
+            if (!timerActive || !isPlaying) return;
+            timerActive = false; // Stop timer
+
+            const q = currentQuestions[currentQuestionIndex];
+            const isCorrect = (selectedCategory === q.category);
+
+            if (isCorrect) {
+                // Correct logic
+                combo++;
+                if (combo > maxCombo) maxCombo = combo;
+                
+                // Calculate score based on time and difficulty
+                let basePoints = 100;
+                if(q.difficulty === 'medium') basePoints = 150;
+                if(q.difficulty === 'hard') basePoints = 200;
+                
+                let timeBonus = Math.floor((timeLeft / (isFeverMode ? FEVER_TIME : NORMAL_TIME)) * 50);
+                let comboBonus = combo * 10;
+                
+                let earned = basePoints + timeBonus + comboBonus;
+                if (isFeverMode) earned *= 2; // Double points in Fever Mode!
+
+                score += earned;
+                
+                showFeedback(true, `+${earned}`);
+                AudioSys.playCorrect();
+            } else {
+                // Wrong logic
+                combo = 0;
+                showFeedback(false, "ผิด!");
+                AudioSys.playWrong();
+            }
+
+            updateScoreUI();
+            
+            // Wait a bit before next question
+            setTimeout(() => {
+                currentQuestionIndex++;
+                nextQuestion();
+            }, 1500);
+        }
+
+        function showFeedback(isCorrect, text) {
+            els.feedbackMsg.textContent = text;
+            els.feedbackMsg.className = `absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 text-5xl font-black z-50 pointer-events-none drop-shadow-[0_4px_10px_rgba(0,0,0,0.8)] transition-all duration-300 ${isCorrect ? 'text-green-400 scale-125 opacity-100' : 'text-red-500 scale-110 opacity-100'}`;
+            
+            els.feedbackOverlay.className = isCorrect ? 'flash-correct' : 'flash-wrong';
+            
+            // Trigger particle burst
+            if(isCorrect) createBurst(window.innerWidth/2, window.innerHeight/2, 'correct');
+            else createBurst(window.innerWidth/2, window.innerHeight/2, 'wrong');
+
+            setTimeout(() => {
+                els.feedbackMsg.classList.remove('scale-125', 'scale-110', 'opacity-100');
+                els.feedbackMsg.classList.add('opacity-0', 'scale-50');
+                els.feedbackOverlay.className = '';
+            }, 1000);
+        }
+
+        function updateScoreUI() {
+            els.scoreDisplay.textContent = score;
+            els.comboDisplay.textContent = `x${combo}`;
+            
+            // Simple pop animation on score update
+            els.scoreDisplay.style.transform = 'scale(1.3)';
+            setTimeout(() => { els.scoreDisplay.style.transform = 'scale(1)'; }, 200);
+        }
+
+        function endGame() {
+            isPlaying = false;
+            timerActive = false;
+            if(recognition) recognition.stop();
+            AudioSys.playVictory();
+
+            document.body.style.backgroundColor = '#0f172a'; // Reset bg
+            els.questionCard.classList.add('hidden');
+            els.timerContainer.classList.add('hidden');
+            els.fallbackControls.classList.add('hidden');
+            
+            els.endScreen.classList.remove('hidden');
+            
+            document.getElementById('final-score').textContent = score;
+            document.getElementById('final-combo').textContent = `x${maxCombo}`;
+            
+            // Calculate Stars
+            let stars = "⭐";
+            if (score > 1500) stars = "⭐⭐";
+            if (score > 2500) stars = "⭐⭐⭐";
+            if (score > 3500) stars = "⭐⭐⭐⭐ 🌟";
+            document.getElementById('final-grade').textContent = stars;
+        }
+
+        const ctx = els.particleCanvas.getContext('2d');
+        let particles = [];
+        let mouseX = -1000;
+        let mouseY = -1000;
+
+        function resizeCanvas() {
+            els.particleCanvas.width = window.innerWidth;
+            els.particleCanvas.height = window.innerHeight;
+        }
+        window.addEventListener('resize', resizeCanvas);
+        resizeCanvas();
+
+        // Track mouse/touch for interactions
+        document.addEventListener('mousemove', (e) => {
+            mouseX = e.clientX;
+            mouseY = e.clientY;
+            // Update custom cursor
+            els.customCursor.style.left = `${mouseX}px`;
+            els.customCursor.style.top = `${mouseY}px`;
+        });
+        document.addEventListener('touchmove', (e) => {
+            mouseX = e.touches[0].clientX;
+            mouseY = e.touches[0].clientY;
+        }, {passive: true});
+        
+        // Interactive hover effects for cursor
+        document.querySelectorAll('.interactive').forEach(el => {
+            el.addEventListener('mouseenter', () => els.customCursor.classList.add('active'));
+            el.addEventListener('mouseleave', () => els.customCursor.classList.remove('active'));
+        });
+
+        class Particle {
+            constructor(x, y, isBurst = false, type = 'normal') {
+                this.x = x || Math.random() * els.particleCanvas.width;
+                this.y = y || Math.random() * els.particleCanvas.height;
+                this.baseSize = Math.random() * 3 + 1;
+                this.size = this.baseSize;
+                
+                if (isBurst) {
+                    const angle = Math.random() * Math.PI * 2;
+                    const speed = Math.random() * 5 + 2;
+                    this.vx = Math.cos(angle) * speed;
+                    this.vy = Math.sin(angle) * speed;
+                    this.life = 1.0; // Fade out
+                } else {
+                    this.vx = (Math.random() - 0.5) * 1;
+                    this.vy = (Math.random() - 0.5) * 1;
+                    this.life = -1; // Infinite
+                }
+                
+                this.type = type;
+                if(type === 'correct') this.color = `rgba(34, 197, 94, ${Math.random() * 0.5 + 0.5})`;
+                else if(type === 'wrong') this.color = `rgba(239, 68, 68, ${Math.random() * 0.5 + 0.5})`;
+                else this.color = `rgba(6, 182, 212, ${Math.random() * 0.3 + 0.1})`; // Cyan theme
+            }
+
+            update() {
+                this.x += this.vx;
+                this.y += this.vy;
+
+                // Bounce off edges (for normal particles)
+                if (this.life < 0) {
+                    if (this.x < 0 || this.x > els.particleCanvas.width) this.vx *= -1;
+                    if (this.y < 0 || this.y > els.particleCanvas.height) this.vy *= -1;
+                }
+
+                // Interactive Math: Calculate distance using Math.sqrt(dx*dx+dy*dy)
+                const dx = mouseX - this.x;
+                const dy = mouseY - this.y;
+                const distance = Math.sqrt(dx * dx + dy * dy);
+
+                // Interaction logic
+                if (distance < 100 && this.life < 0) {
+                    // Repel slightly
+                    this.x -= dx * 0.02;
+                    this.y -= dy * 0.02;
+                    this.size = this.baseSize * 2; // Grow when mouse is near
+                    
+                    // Draw connecting line to mouse
+                    ctx.beginPath();
+                    ctx.moveTo(this.x, this.y);
+                    ctx.lineTo(mouseX, mouseY);
+                    ctx.strokeStyle = `rgba(6, 182, 212, ${0.2 - distance/500})`;
+                    ctx.lineWidth = 1;
+                    ctx.stroke();
+                } else {
+                    this.size = this.baseSize;
+                }
+
+                // Burst life decay
+                if (this.life > 0) {
+                    this.life -= 0.02;
+                    this.size = this.baseSize * this.life * 2;
+                }
+            }
+
+            draw() {
+                if (this.life === 0) return;
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, Math.max(0, this.size), 0, Math.PI * 2);
+                ctx.fillStyle = this.color;
+                if (this.life > 0) ctx.globalAlpha = this.life;
+                ctx.fill();
+                ctx.globalAlpha = 1; // Reset
+            }
+        }
+
+        // Init normal particles
+        for(let i=0; i<50; i++) particles.push(new Particle());
+
+        function createBurst(x, y, type) {
+            for(let i=0; i<30; i++) particles.push(new Particle(x, y, true, type));
+        }
+
+        // Main Game Loop (requestAnimationFrame)
+        let frameCount = 0;
+        let lastFpsTime = 0;
+
+        function drawLoop(timestamp) {
+            if (!isPlaying) return; // Stop loop if game over
+
+            const deltaTime = timestamp - lastFrameTime;
+            lastFrameTime = timestamp;
+
+            // --- 1. Timer Update ---
+            if (timerActive) {
+                timeLeft -= deltaTime;
+                const totalTime = isFeverMode ? FEVER_TIME : NORMAL_TIME;
+                const percent = Math.max(0, (timeLeft / totalTime) * 100);
+                els.timerBar.style.width = `${percent}%`;
+                
+                // Color change warning
+                if(percent < 30) els.timerBar.className = "h-full w-full bg-red-500 shadow-[0_0_10px_#ef4444] transition-all";
+                else if(percent < 60) els.timerBar.className = "h-full w-full bg-yellow-400 shadow-[0_0_10px_#facc15] transition-all";
+                else els.timerBar.className = "h-full w-full bg-cyan-400 shadow-[0_0_10px_#22d3ee] transition-all";
+
+                if (timeLeft <= 0) {
+                    timerActive = false;
+                    AudioSys.playTimeout();
+                    combo = 0;
+                    showFeedback(false, "หมดเวลา!");
+                    updateScoreUI();
+                    setTimeout(() => {
+                        currentQuestionIndex++;
+                        nextQuestion();
+                    }, 1500);
+                }
+            }
+
+            // --- 2. Particles Update & Draw ---
+            ctx.clearRect(0, 0, els.particleCanvas.width, els.particleCanvas.height);
+            
+            // Remove dead burst particles
+            particles = particles.filter(p => p.life === -1 || p.life > 0);
+            
+            particles.forEach(p => {
+                p.update();
+                p.draw();
+            });
+
+            // --- 3. FPS Counter ---
+            frameCount++;
+            if (timestamp - lastFpsTime >= 1000) {
+                els.fpsDisplay.textContent = frameCount;
+                frameCount = 0;
+                lastFpsTime = timestamp;
+            }
+
+            requestAnimationFrame(drawLoop);
+        }
+
+        els.btnStart.addEventListener('click', startGame);
+        els.btnRestart.addEventListener('click', startGame);
+
+        // --- Gemini API Integration ---
+        const GEMINI_API_KEY = ""; // Note: This requires a valid API key to fetch dynamic questions. Otherwise, it falls back to hardcoded data.
+
+        async function generateAIQuestions() {
+            if(!GEMINI_API_KEY) {
+                console.log("No API Key provided. Using fallback game data.");
+                return; // Let it gracefully fail and use default questions
+            }
+            try {
+                const prompt = "สร้างชุดคำถามสำหรับเกมจำแนกสิ่งมีชีวิต จำนวน 15 ข้อ (ระดับง่าย 5, ปานกลาง 5, ยาก 5) หมวดหมู่ (category) มีแค่: 'plant', 'animal', 'other' (เห็ด รา แบคทีเรีย ไวรัส จุลินทรีย์) ใช้สิ่งมีชีวิตหลากหลาย น่าสนใจสำหรับเด็ก";
+                
+                const payload = {
+                    contents: [{ parts: [{ text: prompt }] }],
+                    generationConfig: {
+                        responseMimeType: "application/json",
+                        responseSchema: {
+                            type: "ARRAY",
+                            items: {
+                                type: "OBJECT",
+                                properties: {
+                                    id: { type: "INTEGER" },
+                                    name: { type: "STRING" },
+                                    image: { type: "STRING", description: "1 Emoji" },
+                                    category: { type: "STRING", enum: ["plant", "animal", "other"] },
+                                    difficulty: { type: "STRING", enum: ["easy", "medium", "hard"] },
+                                    hint: { type: "STRING", description: "Short hint" }
+                                },
+                                required: ["id", "name", "image", "category", "difficulty", "hint"]
+                            }
+                        }
+                    }
+                };
+
+                const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${GEMINI_API_KEY}`;
+                const response = await fetch(apiUrl, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+
+                const result = await response.json();
+                if (result.candidates && result.candidates[0].content?.parts[0]?.text) {
+                    const newQuestions = JSON.parse(result.candidates[0].content.parts[0].text);
+                    if (newQuestions && newQuestions.length >= 15) {
+                        gameData = newQuestions;
+                        console.log("Successfully generated AI questions.");
+                    }
+                }
+            } catch (err) {
+                console.error("Failed to generate AI questions, using fallback data.", err);
+            }
+        }
+
+        async function askAI() {
+            const inputEl = document.getElementById('ai-question-input');
+            const responseBox = document.getElementById('ai-response-box');
+            const btn = document.getElementById('btn-ask-ai');
+            const query = inputEl.value.trim();
+            
+            if(!query) return;
+
+            inputEl.disabled = true;
+            btn.disabled = true;
+            btn.textContent = "...";
+            responseBox.classList.remove('hidden');
+            responseBox.innerHTML = `<span class="animate-pulse text-cyan-400">🤖 AI กำลังคิด...</span>`;
+
+            if(!GEMINI_API_KEY) {
+                 responseBox.innerHTML = `<span class="text-yellow-400">กรุณาใส่ API Key ในโค้ดเพื่อใช้งานฟีเจอร์นี้</span>`;
+                 inputEl.disabled = false;
+                 btn.disabled = false;
+                 btn.textContent = "ถาม AI";
+                 return;
+            }
+
+            try {
+                const prompt = `ทำหน้าที่เป็นคุณครูวิทยาศาสตร์ อธิบายสั้นๆ เข้าใจง่าย (ไม่เกิน 3 บรรทัด) เพื่อตอบคำถามนี้ของนักเรียนที่เพิ่งเล่นเกมจำแนกพืช/สัตว์จบ: "${query}"`;
+                const payload = {
+                    contents: [{ parts: [{ text: prompt }] }]
+                };
+                const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${GEMINI_API_KEY}`;
+                
+                const response = await fetch(apiUrl, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+                
+                const result = await response.json();
+                if (result.candidates && result.candidates[0].content?.parts[0]?.text) {
+                    responseBox.innerHTML = `<strong class="text-cyan-300">🤖 ครู AI:</strong><br>${result.candidates[0].content.parts[0].text.replace(/\n/g, '<br>')}`;
+                } else {
+                    responseBox.innerHTML = `<span class="text-red-400">เกิดข้อผิดพลาดในการตอบคำถาม</span>`;
+                }
+            } catch (err) {
+                responseBox.innerHTML = `<span class="text-red-400">เชื่อมต่อ AI ไม่สำเร็จ กรุณาลองใหม่</span>`;
+            }
+
+            inputEl.disabled = false;
+            btn.disabled = false;
+            btn.textContent = "ถาม AI";
+            inputEl.value = "";
+        }
+    </script>
+</body>
+</html>
